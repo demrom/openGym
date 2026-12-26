@@ -22,6 +22,7 @@ type NativeRequest = Transfer & {
 }
 
 interface CertificatePlugin {
+  probe(options: Server): Promise<{ requested: boolean }>
   status(options: Server): Promise<{ configured: boolean }>
   details(options: Server): Promise<CertificateInfo>
   install(): Promise<void>
@@ -67,4 +68,19 @@ export async function usesCertificate(url: string) {
     if (typeof configured === 'boolean') return configured
   } catch { /* An unreadable binding cannot authorize a certificate-free retry. */ }
   throw certificateError('unavailable')
+}
+
+// Only an explicit connection attempt may offer setup. WebKit hides TLS alerts,
+// so ask the native stack whether this origin requested a certificate.
+export async function offerCertificate(server: string, error: unknown) {
+  if (!server.startsWith('https://') || !supportsCertificates()) return false
+  const reason = error && typeof error === 'object' && 'tlsReason' in error ? error.tlsReason : undefined
+  if (reason !== 'required' && reason !== 'tls' && errorCode(error) !== 'unreachable' && !(error instanceof TypeError)) return false
+  try {
+    if (await usesCertificate(server)) return false
+    if (reason === 'required') return true
+    const origin = new URL(server).origin
+    const { requested } = await certificates().probe({ server: origin })
+    return requested && !(await usesCertificate(origin))
+  } catch { return false }
 }

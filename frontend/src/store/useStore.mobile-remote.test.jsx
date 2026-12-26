@@ -40,7 +40,18 @@ vi.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: { cancel: async () => {}, checkPermissions: async () => ({ display: 'granted' }), requestPermissions: async () => ({ display: 'granted' }), schedule: async () => {} },
 }))
 vi.mock('@capacitor/app', () => ({ App: { addListener: () => ({ remove() {} }) } }))
-vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android', isNativePlatform: () => true }, registerPlugin: () => ({}) }))
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { getPlatform: () => 'android', isNativePlatform: () => true, isPluginAvailable: name => name === 'ClientCertificate' },
+  registerPlugin: name => name !== 'ClientCertificate' ? {} : {
+    status: async ({ server }) => ({ configured: h.bindings.has(server) }),
+    clear: async ({ server }) => { h.bindings.delete(server) },
+    request: async ({ url, method, body }) => {
+      const response = h.server(new URL(url).pathname, method, { body })
+      return { status: response.status, body: btoa(await response.text()) }
+    },
+    cancel: async () => {},
+  },
+}))
 vi.mock('./useUI.js', () => ({ useUI: { getState: () => ({ toast: () => {} }) } }))
 
 const BASE = 'https://gym.example.com'
@@ -87,6 +98,7 @@ function serverWith(doc) {
       return json(200, { ok: true, rev: srv.doc._rev })
     }
     if (path === '/api/logout') return json(200, { ok: true })
+    if (path === '/api/account/delete') return json(200, { ok: true })
     return json(404, { error: 'not found' })
   }
   h.server = srv.handle
@@ -148,7 +160,7 @@ async function freshStore() {
   return useStore
 }
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); installFetch(); h.refuse.clear() })
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); installFetch(); h.refuse.clear(); h.bindings = new Set() })
 afterEach(async () => {
   window.dispatchEvent(new Event('pagehide'))
   await sleep(20)
@@ -156,6 +168,18 @@ afterEach(async () => {
   stores = []
   localStorage.clear()
   vi.useRealTimers()
+})
+
+it.each(['signOut', 'disconnectServer', 'deleteAccount'])('%s keeps certificate bindings only for retained servers', async action => {
+  pairedPhone()
+  serverWith(SERVER_STATE)
+  const store = await freshStore()
+  await store.getState().boot()
+  h.bindings.add(BASE)
+  h.bindings.add(BASE + ':8443')
+  await store.getState()[action]()
+  expect(h.bindings.has(BASE)).toBe(action === 'signOut')
+  expect(h.bindings.has(BASE + ':8443')).toBe(true)
 })
 
 describe('boot when the server refuses the pairing token', () => {
@@ -312,8 +336,11 @@ describe('Disconnect anyway keeps the owed changes for the next pairing', () => 
     useStore.getState().update(s => { s.workouts.push(workout('w2', '2026-09-15')) })
     await useStore.getState().pushState()
 
+    h.bindings.add(BASE)
     expect(await useStore.getState().disconnectServer()).toEqual({ owed: true, count: 1 })
+    expect(h.bindings.has(BASE)).toBe(true)
     const r = await useStore.getState().disconnectServer({ force: true })
+    expect(h.bindings.has(BASE)).toBe(false)
     expect(r).toEqual({ owed: true, count: 1, stashed: true })
     expect(useStore.getState().user).toBeNull()
     expect(useStore.getState().S.workouts).toEqual([])

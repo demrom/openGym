@@ -8,7 +8,7 @@ public class ClientCertificatePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     public let identifier = "ClientCertificatePlugin"
     public let jsName = "ClientCertificate"
     public let pluginMethods: [CAPPluginMethod] = [
-        "status", "select", "clear", "details",
+        "status", "select", "clear", "details", "probe",
         "request", "cancel", "append", "read"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
@@ -36,6 +36,20 @@ public class ClientCertificatePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         perform(call) {
             let configured = try ServerIdentity.chain(self.origin(call)) != nil
             call.resolve(["configured": configured])
+        }
+    }
+
+    @objc func probe(_ call: CAPPluginCall) {
+        perform(call) {
+            let origin = try self.origin(call)
+            guard try ServerIdentity.chain(origin) == nil,
+                  let url = URL(string: "https://\(origin)/") else {
+                call.resolve(["requested": false])
+                return
+            }
+            CertificateProbe(url: url).task { requested in
+                call.resolve(["requested": requested])
+            }.resume()
         }
     }
 

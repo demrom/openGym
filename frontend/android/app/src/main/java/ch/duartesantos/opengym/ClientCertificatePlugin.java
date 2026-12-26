@@ -99,6 +99,17 @@ public class ClientCertificatePlugin extends Plugin {
         else call.reject("Cancelled", "cancelled");
     }
 
+    @PluginMethod public void probe(PluginCall call) {
+        io.execute(() -> {
+            try {
+                URL url = new URL(call.getString("server"));
+                JSObject result = new JSObject();
+                result.put("requested", ServerIdentity.alias(getContext(), url) == null && CertificateProbe.inspect(url).requested);
+                call.resolve(result);
+            } catch (Exception e) { fail(call, e); }
+        });
+    }
+
     @PluginMethod public void select(PluginCall call) {
         URL url;
         Object picker;
@@ -106,22 +117,33 @@ public class ClientCertificatePlugin extends Plugin {
             url = new URL(call.getString("server"));
             picker = ServerIdentity.beginSelection(url);
         } catch (Exception e) { fail(call, e); return; }
-        getActivity().runOnUiThread(() -> {
+        io.execute(() -> {
             try {
-                KeyChain.choosePrivateKeyAlias(getActivity(), alias -> {
-                    if (alias == null) { call.reject("Cancelled", "cancelled"); return; }
-                    io.execute(() -> {
-                        try {
-                            ServerIdentity.load(getContext(), alias).chain[0].checkValidity();
-                            try { ServerIdentity.bind(getContext(), url, alias, picker); }
-                            catch (CancellationException e) { call.reject("Cancelled", "cancelled"); return; }
-                            catch (IOException e) { call.reject("Could not save", "save"); return; }
-                            call.resolve();
-                        } catch (Exception | AssertionError e) { fail(call, e); }
-                    });
-                }, null, null, url.getHost(), url.getPort() < 0 ? 443 : url.getPort(), null);
+                CertificateProbe hints = CertificateProbe.inspect(url);
+                getActivity().runOnUiThread(() -> choose(call, url, picker, hints));
             } catch (Exception e) { fail(call, e); }
         });
+    }
+
+    private void choose(PluginCall call, URL url, Object picker, CertificateProbe hints) {
+        if (io.isShutdown() || !ServerIdentity.choosing(picker)) {
+            call.reject("Cancelled", "cancelled");
+            return;
+        }
+        try {
+            KeyChain.choosePrivateKeyAlias(getActivity(), alias -> {
+                if (alias == null) { call.reject("Cancelled", "cancelled"); return; }
+                io.execute(() -> {
+                    try {
+                        ServerIdentity.load(getContext(), alias).chain[0].checkValidity();
+                        try { ServerIdentity.bind(getContext(), url, alias, picker); }
+                        catch (CancellationException e) { call.reject("Cancelled", "cancelled"); return; }
+                        catch (IOException e) { call.reject("Could not save", "save"); return; }
+                        call.resolve();
+                    } catch (Exception | AssertionError e) { fail(call, e); }
+                });
+            }, hints.keyTypes, hints.issuers, url.getHost(), url.getPort() < 0 ? 443 : url.getPort(), null);
+        } catch (Exception e) { fail(call, e); }
     }
 
     @PluginMethod public void clear(PluginCall call) {

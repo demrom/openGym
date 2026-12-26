@@ -113,7 +113,9 @@ writers that don't stamp (older apps, API scripts) in `api/sync-stamps.js`.
 
 The paired API, discovery, code redemption, token refresh and media helpers in `frontend/src/lib/api.js` check the HTTPS origin before using the ordinary transport or its cached Android fallback. A selection routes through `identity-fetch.ts` and the local Capacitor `ClientCertificate` plugin. The plugin checks the actual URL again. Redirects stop at the first response. A failed key lookup or exchange ends that request. The browser, external providers, updates and map requests retain their own transports.
 
-Android keeps the alias in an atomic file excluded from backups. A per-connection X509KeyManager uses Android KeyChain, the default platform trust manager and TLS 1.2 or 1.3. Foreground requests and reminder jobs wait up to ten seconds for KeyChain. Cancelling a request also stops the wait for its key.
+Only a failed manual connection can open certificate setup automatically. If the WebView hides the TLS error and no identity is bound, the app checks for a client certificate challenge at that origin. Android performs a TLS handshake with a key manager that never returns a key. iOS uses an ephemeral HEAD request without cookies, stored credentials or redirects. Neither probe carries pairing data or Access headers. A challenge can be optional, so only an explicit refusal is described as requiring a certificate.
+
+Android keeps the alias in an atomic file excluded from backups. Before opening the KeyChain picker, a separate handshake collects key types and accepted issuers when available. A per-connection X509KeyManager uses Android KeyChain, the default platform trust manager and TLS 1.2 or 1.3. Foreground requests and reminder jobs wait up to ten seconds for KeyChain. Cancelling a request also stops the wait for its key.
 
 iOS stores the identity and the public certificate binding in the app Keychain with device-only protection after first unlock. A dedicated ephemeral URLSession answers client certificate challenges only for the selected HTTPS host and port. The native picker and password field keep import material off the bridge.
 

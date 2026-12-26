@@ -176,6 +176,48 @@ final class IdentityUpload {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
+// WebKit can hide a client challenge behind a generic network failure. Check
+// the same HTTPS origin without sending the pairing code or any credentials.
+final class CertificateProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let url: URL
+    private var requested = false
+
+    init(url: URL) { self.url = url }
+
+    func task(_ completion: @escaping (Bool) -> Void) -> URLSessionDataTask {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 3
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        return session.dataTask(with: request) { _, _, _ in
+            session.finishTasksAndInvalidate()
+            completion(self.requested)
+        }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        requested = space.authenticationMethod == NSURLAuthenticationMethodClientCertificate &&
+            !space.isProxy() && space.protocol?.lowercased() == "https" &&
+            "\(space.host.lowercased()):\(space.port)" == ServerIdentity.origin(url)
+        completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 // One ephemeral session per exchange. No redirects, disk cache, cookies or shared credentials.
 final class IdentitySession: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     private let origin: String

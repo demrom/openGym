@@ -7,21 +7,59 @@ const phone = vi.hoisted(() => ({ selected: false }))
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, isPluginAvailable: () => true, getPlatform: () => 'ios' },
   registerPlugin: () => ({
+    probe: async ({ server }) => ({ requested: server === 'https://gym.test:8443' }),
     status: async () => ({ configured: phone.selected }),
     select: async () => { phone.selected = true },
     details: async () => ({ subject: 'Workout phone', issuer: 'Lab CA', expires: phone.expires ?? Date.now() + 86400000 }),
     clear: async () => { phone.selected = false },
-    request: async () => ({ status: 200, body: btoa('{"ok":true}') }),
+    request: async ({ url }) => url.endsWith('/api/pair/redeem')
+      ? { status: 496, body: btoa('denied') } : { status: 200, body: btoa('{"ok":true}') },
     cancel: async () => {},
   }),
 }))
 
 vi.stubEnv('VITE_MOBILE', '1')
-const { default: MobileOnboarding } = await import('../views/MobileOnboarding.jsx')
+const { default: MobileOnboarding, ConnectSheet } = await import('../views/MobileOnboarding.jsx')
 const { default: Modals } = await import('./Modals.jsx')
 const { default: ClientCertificate } = await import('./ClientCertificate.tsx')
 const { useUI } = await import('../store/useUI.js')
 vi.unstubAllEnvs()
+
+it.each([
+  [496, false, true],
+  [403, false, false],
+  ['network', false, true],
+  [496, true, false],
+])('offers certificate setup during manual pairing (response %s, selected %s)', async (status, selected, offer) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  phone.selected = selected
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    if (status === 'network') throw new TypeError('Load failed')
+    return new Response('denied', { status })
+  }))
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<><ConnectSheet initialUrl="https://gym.test:8443/path" /><Modals /></>))
+    const code = host.querySelector('input[maxlength]')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(code.constructor.prototype, 'value').set.call(code, 'ABCD1234')
+      code.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Connect').click())
+    expect(host.textContent.includes('Import .p12 / .pfx')).toBe(offer)
+    if (status === 496) expect(host.textContent).toContain('Client certificate required')
+    expect(phone.selected).toBe(selected)
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/api/pair/redeem'))).toHaveLength(selected ? 0 : 1)
+  } finally {
+    phone.selected = false
+    await act(async () => root.unmount())
+    host.remove()
+    useUI.getState().closeAll()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('offers certificate setup separately from Cloudflare Access and enables it only for HTTPS', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

@@ -2177,7 +2177,7 @@ export const useStore = create((set, get) => {
     async disconnectServer(opts) {
       const r = await get().signOut(opts)
       if (r.owed && !r.stashed) return r
-      await forgetRemote()
+      await forgetRemote(pairedBase)
       setPairedBase(null)
       setSync({ server: null })
       get().setGuest(true)
@@ -2220,7 +2220,7 @@ export const useStore = create((set, get) => {
       if (all[key]) { delete all[key]; await writeStashes(all) }
       await clearLocalSession()
       if (MOBILE) {
-        await forgetRemote()
+        await forgetRemote(pairedBase)
         setPairedBase(null)
         setSync({ server: null })
         get().setGuest(true)

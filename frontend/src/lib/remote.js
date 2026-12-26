@@ -10,6 +10,7 @@ import { pairRedeem, setRemoteAuth } from './api.js'
 import { phoneSignIn } from './oidc-app.js'
 import { loadRemoteFile, saveRemoteFile } from './mobile.js'
 import { clearCfAccess } from './cf-access.js'
+import { certificates, supportsCertificates } from './client-certificate.ts'
 
 // Accepts what someone actually types: bare host, no scheme, trailing slash, stray whitespace.
 // Defaults to https:// (self-hosting docs already push for HTTPS; the one exception, localhost,
@@ -33,8 +34,11 @@ export async function chooseLocal() {
   await saveRemoteFile({ mode: 'local' })
 }
 
-// The server's Cloudflare Access token goes with it (lib/cf-access.js).
-export async function forgetRemote() {
+// Forget only the paired origin. Other servers can have independent draft selections.
+export async function forgetRemote(base) {
+  if (base?.startsWith('https://') && supportsCertificates()) {
+    await certificates().clear({ server: new URL(base).origin })
+  }
   await saveRemoteFile({ mode: 'local' })
   setRemoteAuth('', null)
   await clearCfAccess()

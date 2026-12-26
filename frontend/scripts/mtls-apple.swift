@@ -30,10 +30,10 @@ func SecItemCopyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<C
 // Add this run's CA for one task. SecTrust still checks the hostname, dates
 // and chain. All other events go to the app's session delegate.
 private final class LabTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    let app: IdentitySession
+    let app: URLSessionDelegate
     let ca: SecCertificate
 
-    init(_ app: IdentitySession, ca: SecCertificate) {
+    init(_ app: URLSessionDelegate, ca: SecCertificate) {
         self.app = app
         self.ca = ca
     }
@@ -42,7 +42,7 @@ private final class LabTrust: NSObject, URLSessionTaskDelegate, @unchecked Senda
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
-            app.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+            app.urlSession!(session, didReceive: challenge, completionHandler: completionHandler)
             return
         }
         guard let trust = space.serverTrust,
@@ -113,6 +113,13 @@ struct AppleCredentialCheck {
         precondition(withIssuer.certificates.count == 1)
 
         let base = CommandLine.arguments[1]
+        let probe = CertificateProbe(url: URL(string: base)!)
+        let requested = await withCheckedContinuation { continuation in
+            let task = probe.task { continuation.resume(returning: $0) }
+            task.delegate = LabTrust(probe, ca: issuer)
+            task.resume()
+        }
+        precondition(requested, "The proxy requested a client certificate")
         func send(_ path: String, server: String = base, trust: Bool = true, access: Bool = true, download: Bool = false,
                   upload: IdentityUpload? = nil, progress: ((Int64) -> Void)? = nil) async throws
             -> (data: Data, status: Int?, error: String?) {

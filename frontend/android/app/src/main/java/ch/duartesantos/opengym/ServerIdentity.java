@@ -130,6 +130,10 @@ final class ServerIdentity implements X509KeyManager {
         return token;
     }
 
+    static synchronized boolean choosing(Object picker) {
+        return pickers.containsKey(picker);
+    }
+
     static void bind(Context context, URL url, String alias) throws Exception {
         bind(context, url, alias, null);
     }

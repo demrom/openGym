@@ -4,9 +4,9 @@ import { testClientCertificate } from '../lib/api.js'
 import { type CertificateInfo, certificateError, certificates, errorCode, systemPicker, usesCertificate } from '../lib/client-certificate.ts'
 import { Button } from './ui.jsx'
 
-type Props = { server: string, close: () => void, onChange?: () => void }
+type Props = { server: string, close: () => void, onChange?: () => void, required?: boolean }
 
-export default function ClientCertificate({ server, close, onChange }: Props) {
+export default function ClientCertificate({ server, close, onChange, required }: Props) {
   const origin = new URL(server).origin
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [info, setInfo] = useState<CertificateInfo | null>(null)
@@ -65,7 +65,7 @@ export default function ClientCertificate({ server, close, onChange }: Props) {
       {t('Sent only to {0}, never to another server.', origin)}
     </div>
     <div className="card small" style={{ margin: '14px 0', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
-      {configured === false && t('Not set')}
+      {configured === false && (required ? t('Client certificate required') : t('Not set'))}
       {info?.subject && <strong>{info.subject}</strong>}
       {info?.issuer && <div>{t('Issued by {0}', info.issuer)}</div>}
       {info?.expires != null && <div style={{ color: warning ? 'var(--red)' : undefined }}>

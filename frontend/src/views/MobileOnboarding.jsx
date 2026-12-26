@@ -15,7 +15,7 @@ import { loadCfAccess, saveCfAccess } from '../lib/cf-access.js'
 import { useSheetKeyboard } from '../lib/use-sheet-keyboard.js'
 import { useOfflineBuild } from '../lib/use-offline-build.js'
 import ClientCertificate from '../components/ClientCertificate.tsx'
-import { supportsCertificates } from '../lib/client-certificate.ts'
+import { offerCertificate, supportsCertificates } from '../lib/client-certificate.ts'
 import { serverConfig } from '../lib/api.js'
 import { oidcOn, oidcLabel } from '../lib/oidc.js'
 
@@ -55,8 +55,8 @@ export const SHEET_SETTLE_MS = 400
 
 // `server`: the address the token is most likely for (the one being typed into ConnectSheet).
 const openCfAccess = server => useUI.getState().openSheet(close => <CfAccessSheet close={close} server={server} />)
-const openCertificate = (server, onChange) => useUI.getState().openSheet(close =>
-  <ClientCertificate server={server} close={close} onChange={onChange} />, { locked: true })
+const openCertificate = (server, onChange, required = false) => useUI.getState().openSheet(close =>
+  <ClientCertificate server={server} close={close} onChange={onChange} required={required} />, { locked: true })
 
 // Keep the address independent of the stored Access token, which may belong to another server.
 function ConnectionSettings() {
@@ -143,6 +143,14 @@ export function ConnectSheet({ close, initialUrl = '', again = false }) {
   const [error, setError] = useState('')
   const ref = useRef(null)
   const codeRef = useRef(null)
+  const reportFailure = async (e, base) => {
+    if (!ref.current || normalizeServerUrl(ref.current.value) !== base) return
+    const offer = base && await offerCertificate(base, e)
+    if (!ref.current || normalizeServerUrl(ref.current.value) !== base) return
+    if (offer) {
+      openCertificate(base, () => { setError(''); setRevision(n => n + 1) }, e?.tlsReason === 'required')
+    } else setError(e.message || t('Could not connect'))
+  }
   // The sheet stands on the keyboard and scrolls the focused field into view itself (index.css
   // .kb-lift). On iOS the code field went out of sight above the screen (TestFlight build 26):
   // the sheet sat at the bottom under the keys, so WebKit scrolled the pinned page to reach the
@@ -158,7 +166,7 @@ export function ConnectSheet({ close, initialUrl = '', again = false }) {
     setBusy(true)
     setError('')
     try { await connectToServer(url.trim(), code.trim(), askAddDeviceData); close(); useUI.getState().toast(t('Connected')) }
-    catch (e) { setError(e.message || t('Could not connect')) }
+    catch (e) { await reportFailure(e, server) }
     finally { setBusy(false) }
   }
   const [revision, setRevision] = useState(0)
@@ -168,7 +176,7 @@ export function ConnectSheet({ close, initialUrl = '', again = false }) {
     setBusy(true)
     setError('')
     try { await connectWithProvider(provider.base, provider.label, askAddDeviceData); close(); useUI.getState().toast(t('Connected')) }
-    catch (e) { if (e?.code !== 'cancelled') setError(e.message || t('Could not connect')) }
+    catch (e) { if (e?.code !== 'cancelled') await reportFailure(e, provider.base) }
     finally { setBusy(false) }
   }
   return <div className="kb-lift">
